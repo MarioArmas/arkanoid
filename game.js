@@ -18,6 +18,12 @@ const GRAY_CELLS = [ [ 1, 0 ], [ 1, 9 ], [ 3, 0 ], [ 3, 9 ] ]; // [fila, columna
 
 const MAX_DT = 1 / 30;            // s, evita saltos tras cambiar de pestaña
 
+const FLASH_DURATION = 80;        // ms
+const FLASH_ALPHA = 0.7;          // alfa inicial del destello
+const POPUP_DURATION = 700;       // ms
+const POPUP_RISE = 30;            // px que sube el texto en toda su vida
+const POPUP_FONT = 'bold 14px monospace';
+
 const canvas = document.getElementById( 'game' );
 const ctx = canvas.getContext( '2d' );
 ctx.imageSmoothingEnabled = false;
@@ -30,6 +36,7 @@ const state = {
   ball: { x: 0, y: 0, vx: 0, vy: 0, stuck: true },
   bricks: [],
   explosions: [],   // { x, y, color, t } con t en ms
+  popups: [],       // { x, y, text, t } con x, y = centro del ladrillo roto y t en ms
   input: { left: false, right: false, mouseX: null },
 };
 
@@ -68,6 +75,7 @@ function buildBricks() {
         maxHits: color === 'gray' ? HITS.gray : HITS.color,
         hits: 0,
         alive: true,
+        flash: 0,       // ms de destello restantes
       } );
     }
   } );
@@ -116,6 +124,7 @@ function newGame() {
   state.lives = START_LIVES;
   state.bricks = buildBricks();
   state.explosions = [];
+  state.popups = [];
   state.paddle.x = ( W - PADDLE_W ) / 2;
   stickBallToPaddle();
   state.mode = 'playing';
@@ -220,8 +229,15 @@ function hitBrick( br ) {
     br.alive = false;
     state.score += POINTS.break;
     state.explosions.push( { x: br.x, y: br.y, color: br.color, t: 0 } );
+    state.popups.push( {
+      x: br.x + BRICK_W / 2,
+      y: br.y + BRICK_H / 2,
+      text: `+${POINTS.hit + POINTS.break}`,
+      t: 0,
+    } );
     playSound( 'break' );
   } else {
+    br.flash = FLASH_DURATION;
     playSound( 'bounce' );
   }
 }
@@ -229,6 +245,17 @@ function hitBrick( br ) {
 function updateExplosions( dt ) {
   for ( const ex of state.explosions ) ex.t += dt * 1000;
   state.explosions = state.explosions.filter( ex => ex.t < EXPLOSION_DURATION );
+}
+
+function updatePopups( dt ) {
+  for ( const pp of state.popups ) pp.t += dt * 1000;
+  state.popups = state.popups.filter( pp => pp.t < POPUP_DURATION );
+}
+
+function updateFlashes( dt ) {
+  for ( const br of state.bricks ) {
+    if ( br.flash > 0 ) br.flash = Math.max( 0, br.flash - dt * 1000 );
+  }
 }
 
 function loseLife() {
@@ -271,8 +298,10 @@ function update( dt ) {
     updatePaddle( dt );
     updateBall( dt );
   }
-  // Las explosiones terminan de animarse también en Game Over/Victoria.
+  // Explosiones, destellos y popups terminan de animarse también en Game Over/Victoria.
   updateExplosions( dt );
+  updateFlashes( dt );
+  updatePopups( dt );
 }
 
 // ---------- Dibujo ----------
@@ -286,6 +315,12 @@ function drawBricks() {
   for ( const br of state.bricks ) {
     if ( !br.alive ) continue;
     drawFrame( ctx, DAMAGE_FRAMES[ br.color ][ br.hits ], br.x, br.y, BRICK_W, BRICK_H );
+    if ( br.flash > 0 ) {
+      ctx.globalAlpha = FLASH_ALPHA * br.flash / FLASH_DURATION;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect( br.x, br.y, BRICK_W, BRICK_H );
+      ctx.globalAlpha = 1;
+    }
   }
 }
 
@@ -296,6 +331,18 @@ function drawExplosions() {
     const i = Math.min( frames.length - 1, Math.floor( ex.t / ( EXPLOSION_DURATION / frames.length ) ) );
     drawFrame( ctx, frames[ i ], ex.x, ex.y, BRICK_W, BRICK_H );
   }
+}
+
+function drawPopups() {
+  ctx.font = POPUP_FONT;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  for ( const pp of state.popups ) {
+    ctx.globalAlpha = Math.max( 0, 1 - pp.t / POPUP_DURATION );
+    ctx.fillText( pp.text, pp.x, pp.y - POPUP_RISE * pp.t / POPUP_DURATION );
+  }
+  ctx.globalAlpha = 1;
 }
 
 function drawHud() {
@@ -359,6 +406,7 @@ function draw() {
   drawSprite( ctx, 'paddle', p.x, p.y, p.w, p.h );
   const b = state.ball;
   drawSprite( ctx, 'ball', b.x, b.y, BALL_SIZE, BALL_SIZE );
+  drawPopups();
   drawHud();
   drawModeOverlay();
 }

@@ -1,6 +1,6 @@
 # SPEC 02 — Destello al golpear y puntos flotantes al romper
 
-> **Estado:** Borrador
+> **Estado:** Implementado
 > **Depende de:** SPEC 01
 > **Fecha:** 2026-12-02
 > **Objetivo:** Mejorar la destrucción de ladrillos con un destello blanco en cada golpe que no rompe y un texto `+60` que sube y se desvanece al romper un ladrillo.
