@@ -10,6 +10,17 @@ const EXPLOSION_FRAMES = {
 
 const EXPLOSION_DURATION = 150;
 
+// Damage frames: index N = brick state after N hits received.
+const DAMAGE_FRAMES = {
+  red: [ { sx: 32, sy: 176, sw: 32, sh: 16 }, { sx: 64, sy: 176, sw: 32, sh: 16 }, { sx: 96, sy: 176, sw: 32, sh: 16 }, { sx: 128, sy: 176, sw: 32, sh: 16 }, { sx: 160, sy: 176, sw: 32, sh: 16 } ],
+  cyan: [ { sx: 32, sy: 192, sw: 32, sh: 16 }, { sx: 64, sy: 192, sw: 32, sh: 16 }, { sx: 96, sy: 192, sw: 32, sh: 16 }, { sx: 128, sy: 192, sw: 32, sh: 16 }, { sx: 160, sy: 192, sw: 32, sh: 16 } ],
+  green: [ { sx: 32, sy: 208, sw: 32, sh: 16 }, { sx: 64, sy: 208, sw: 32, sh: 16 }, { sx: 96, sy: 208, sw: 32, sh: 16 }, { sx: 128, sy: 208, sw: 32, sh: 16 }, { sx: 160, sy: 208, sw: 32, sh: 16 } ],
+  magenta: [ { sx: 32, sy: 224, sw: 32, sh: 16 }, { sx: 64, sy: 224, sw: 32, sh: 16 }, { sx: 96, sy: 224, sw: 32, sh: 16 }, { sx: 128, sy: 224, sw: 32, sh: 16 }, { sx: 160, sy: 224, sw: 32, sh: 16 } ],
+  yellow: [ { sx: 32, sy: 240, sw: 32, sh: 16 }, { sx: 64, sy: 240, sw: 32, sh: 16 }, { sx: 96, sy: 240, sw: 32, sh: 16 }, { sx: 128, sy: 240, sw: 32, sh: 16 }, { sx: 160, sy: 240, sw: 32, sh: 16 } ],
+  hotpink: [ { sx: 32, sy: 256, sw: 32, sh: 16 }, { sx: 64, sy: 256, sw: 32, sh: 16 }, { sx: 96, sy: 256, sw: 32, sh: 16 }, { sx: 128, sy: 256, sw: 32, sh: 16 }, { sx: 160, sy: 256, sw: 32, sh: 16 } ],
+  gray: [ { sx: 32, sy: 288, sw: 32, sh: 16 }, { sx: 64, sy: 288, sw: 32, sh: 16 } ],
+};
+
 const SPRITES = {
   paddle: { sx: 32, sy: 112, sw: 162, sh: 14 },
   ball: { sx: 32, sy: 32, sw: 16, sh: 16 },
