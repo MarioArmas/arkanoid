@@ -11,10 +11,38 @@ const WALL_COLS = 10;
 const HITS = { color: 5, gray: 2 };
 const POINTS = { hit: 10, break: 50 };
 const START_LIVES = 3;
+const MAX_LIVES = 5;
 
-// Fila por color, de arriba a abajo. 'gray' sustituye celdas concretas.
-const ROW_COLORS = [ 'red', 'cyan', 'green', 'magenta', 'yellow', 'hotpink' ];
-const GRAY_CELLS = [ [ 1, 0 ], [ 1, 9 ], [ 3, 0 ], [ 3, 9 ] ]; // [fila, columna]
+// ---------- Generación de niveles ----------
+
+const WALL_ROWS_MIN = 4, WALL_ROWS_MAX = 8;
+const GRAY_PAIRS_MIN = 1, GRAY_PAIRS_MAX = 3;  // 2–6 grises
+const BRICK_COLORS = [ 'red', 'cyan', 'green', 'magenta', 'yellow', 'hotpink' ];
+
+// Cada forma decide si la celda está ocupada.
+// row = fila (0 arriba), m = Math.min(col, 9 - col) (0 = borde, 4 = centro), rows = filas del muro.
+// Usar m en vez de col garantiza que el muro es simétrico.
+const PATTERNS = {
+  full:    ( row, m, rows ) => true,
+  pyramid: ( row, m, rows ) => m >= 4 - row,
+  checker: ( row, m, rows ) => ( row + m ) % 2 === 0,
+  diamond: ( row, m, rows ) => m >= Math.round( Math.abs( row - ( rows - 1 ) / 2 ) * 5 / ( rows / 2 ) ),
+  stripes: ( row, m, rows ) => row % 2 === 0,
+  columns: ( row, m, rows ) => m % 3 !== 2,
+};
+const PATTERN_NAMES = Object.keys( PATTERNS );
+
+// Generador pseudoaleatorio con semilla (mulberry32). Devuelve números en [0, 1).
+function makeRng( seed ) {
+  let a = seed >>> 0;
+  return function () {
+    a = ( a + 0x6D2B79F5 ) >>> 0;
+    let t = a;
+    t = Math.imul( t ^ ( t >>> 15 ), t | 1 );
+    t ^= t + Math.imul( t ^ ( t >>> 7 ), t | 61 );
+    return ( ( t ^ ( t >>> 14 ) ) >>> 0 ) / 4294967296;
+  };
+}
 
 const MAX_DT = 1 / 30;            // s, evita saltos tras cambiar de pestaña
 
@@ -29,7 +57,9 @@ const ctx = canvas.getContext( '2d' );
 ctx.imageSmoothingEnabled = false;
 
 const state = {
-  mode: 'start',    // 'start' | 'playing' | 'paused' | 'gameover' | 'victory'
+  mode: 'start',    // 'start' | 'playing' | 'paused' | 'gameover' | 'levelclear'
+  level: 1,
+  lifeGained: false, // true si el último nivel superado sumó una vida
   score: 0,
   lives: START_LIVES,
   paddle: { x: ( W - PADDLE_W ) / 2, y: PADDLE_Y, w: PADDLE_W, h: PADDLE_H },
@@ -59,26 +89,58 @@ function playSound( name ) {
 
 // ---------- Muro ----------
 
-function isGrayCell( row, col ) {
-  return GRAY_CELLS.some( ( [ r, c ] ) => r === row && c === col );
+// Entero al azar entre min y max, ambos incluidos.
+function randInt( rng, min, max ) {
+  return min + Math.floor( rng() * ( max - min + 1 ) );
 }
 
-function buildBricks() {
+// Genera el muro del nivel. La semilla depende solo del número de nivel,
+// así que el nivel N es siempre el mismo muro.
+// IMPORTANTE: el generador se consume siempre en este orden: forma, filas,
+// color de cada fila (de arriba abajo) y pares grises. Cambiar el orden
+// cambia todos los niveles.
+function generateWall( level ) {
+  const rng = makeRng( Math.imul( level, 2654435761 ) );
+
+  const pattern = PATTERNS[ PATTERN_NAMES[ Math.floor( rng() * PATTERN_NAMES.length ) ] ];
+  const rows = randInt( rng, WALL_ROWS_MIN, WALL_ROWS_MAX );
+
+  const rowColors = [];
+  for ( let row = 0; row < rows; row++ ) {
+    const options = BRICK_COLORS.filter( c => c !== rowColors[ row - 1 ] );
+    rowColors.push( options[ Math.floor( rng() * options.length ) ] );
+  }
+
   const bricks = [];
-  ROW_COLORS.forEach( ( rowColor, row ) => {
+  for ( let row = 0; row < rows; row++ ) {
     for ( let col = 0; col < WALL_COLS; col++ ) {
-      const color = isGrayCell( row, col ) ? 'gray' : rowColor;
+      if ( !pattern( row, Math.min( col, WALL_COLS - 1 - col ), rows ) ) continue;
       bricks.push( {
         x: col * BRICK_W,
         y: WALL_TOP + row * BRICK_H,
-        color,
-        maxHits: color === 'gray' ? HITS.gray : HITS.color,
+        color: rowColors[ row ],
+        maxHits: HITS.color,
         hits: 0,
         alive: true,
         flash: 0,       // ms de destello restantes
+        row, col,
       } );
     }
-  } );
+  }
+
+  // Pares grises: una celda ocupada de la mitad izquierda y su espejo.
+  const leftHalf = bricks.filter( br => br.col <= 4 );
+  const pairs = randInt( rng, GRAY_PAIRS_MIN, GRAY_PAIRS_MAX );
+  for ( let i = 0; i < pairs && leftHalf.length > 0; i++ ) {
+    const [ left ] = leftHalf.splice( Math.floor( rng() * leftHalf.length ), 1 );
+    const right = bricks.find( br => br.row === left.row && br.col === WALL_COLS - 1 - left.col );
+    for ( const br of [ left, right ] ) {
+      br.color = 'gray';
+      br.maxHits = HITS.gray;
+    }
+  }
+
+  for ( const br of bricks ) { delete br.row; delete br.col; }
   return bricks;
 }
 
@@ -106,10 +168,12 @@ canvas.addEventListener( 'mousemove', e => {
 
 canvas.addEventListener( 'click', () => onAction() );
 
-// Espacio o clic: empieza partida en Inicio/Game Over/Victoria, lanza la bola al jugar.
+// Espacio o clic: empieza partida en Inicio/Game Over, pasa de nivel en Nivel superado
+// y lanza la bola al jugar.
 function onAction() {
   if ( state.mode === 'playing' ) launchBall();
-  else if ( state.mode === 'start' || state.mode === 'gameover' || state.mode === 'victory' ) newGame();
+  else if ( state.mode === 'levelclear' ) startNextLevel();
+  else if ( state.mode === 'start' || state.mode === 'gameover' ) newGame();
 }
 
 function togglePause() {
@@ -122,7 +186,28 @@ function togglePause() {
 function newGame() {
   state.score = 0;
   state.lives = START_LIVES;
-  state.bricks = buildBricks();
+  state.level = 1;
+  state.lifeGained = false;
+  state.bricks = generateWall( state.level );
+  state.explosions = [];
+  state.popups = [];
+  state.paddle.x = ( W - PADDLE_W ) / 2;
+  stickBallToPaddle();
+  state.mode = 'playing';
+}
+
+// Muro vacío: +1 vida (hasta MAX_LIVES) y se espera a Espacio/clic para seguir.
+function clearLevel() {
+  const before = state.lives;
+  state.lives = Math.min( MAX_LIVES, state.lives + 1 );
+  state.lifeGained = state.lives > before;
+  state.mode = 'levelclear';
+}
+
+// Conserva puntos y vidas; muro nuevo, paleta centrada y bola pegada.
+function startNextLevel() {
+  state.level++;
+  state.bricks = generateWall( state.level );
   state.explosions = [];
   state.popups = [];
   state.paddle.x = ( W - PADDLE_W ) / 2;
@@ -217,7 +302,7 @@ function collideBricks() {
     }
 
     hitBrick( br );
-    if ( !state.bricks.some( x => x.alive ) ) state.mode = 'victory';
+    if ( !state.bricks.some( x => x.alive ) ) clearLevel();
     return;
   }
 }
@@ -298,7 +383,7 @@ function update( dt ) {
     updatePaddle( dt );
     updateBall( dt );
   }
-  // Explosiones, destellos y popups terminan de animarse también en Game Over/Victoria.
+  // Explosiones, destellos y popups terminan de animarse también en Game Over/Nivel superado.
   updateExplosions( dt );
   updateFlashes( dt );
   updatePopups( dt );
@@ -356,10 +441,12 @@ function drawHud() {
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillText( `PUNTOS ${state.score}`, 12, HUD_H / 2 );
-  // Vidas: un sprite de bola por vida. El bloque reserva sitio para START_LIVES
-  // para que la etiqueta no se desplace al perder vidas.
+  ctx.textAlign = 'center';
+  ctx.fillText( `NIVEL ${state.level}`, W / 2, HUD_H / 2 );
+  // Vidas: un sprite de bola por vida. El bloque reserva sitio para MAX_LIVES
+  // para que la etiqueta no se desplace al ganar o perder vidas.
   const iconSize = 14, iconGap = 4;
-  const iconsX = W - 12 - ( START_LIVES * ( iconSize + iconGap ) - iconGap );
+  const iconsX = W - 12 - ( MAX_LIVES * ( iconSize + iconGap ) - iconGap );
   ctx.textAlign = 'right';
   ctx.fillText( 'VIDAS', iconsX - 8, HUD_H / 2 );
   for ( let i = 0; i < state.lives; i++ ) {
@@ -390,10 +477,14 @@ function drawModeOverlay() {
       drawOverlay( 'PAUSA', [ 'P / Esc para continuar' ] );
       break;
     case 'gameover':
-      drawOverlay( 'GAME OVER', [ `Puntos: ${state.score}`, 'Espacio o clic para reiniciar' ] );
+      drawOverlay( 'GAME OVER', [ `Puntos: ${state.score}`, `Nivel: ${state.level}`, 'Espacio o clic para reiniciar' ] );
       break;
-    case 'victory':
-      drawOverlay( '¡VICTORIA!', [ `Puntos: ${state.score}`, 'Espacio o clic para reiniciar' ] );
+    case 'levelclear':
+      drawOverlay( `¡NIVEL ${state.level} SUPERADO!`, [
+        `Puntos: ${state.score}`,
+        ...( state.lifeGained ? [ '+1 vida' ] : [] ),
+        `Espacio o clic para el nivel ${state.level + 1}`,
+      ] );
       break;
   }
 }
@@ -423,7 +514,7 @@ function loop( now ) {
   requestAnimationFrame( loop );
 }
 
-state.bricks = buildBricks();
+state.bricks = generateWall( 1 );
 stickBallToPaddle();
 
 loadSpritesheet( () => {
